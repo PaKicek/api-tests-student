@@ -14,7 +14,6 @@ import (
 	"api-tests-template/internal/assertions"
 	"api-tests-template/internal/constants/messages"
 	"api-tests-template/internal/constants/token"
-	"api-tests-template/internal/helpers/photos"
 	"api-tests-template/internal/helpers/response"
 	"api-tests-template/internal/managers/advertisements"
 	advModels "api-tests-template/internal/managers/advertisements/models"
@@ -39,6 +38,19 @@ const (
 	quantityMaxValue = 100
 	// quantityAboveMaxValue количество товара больше максимально допустимого
 	quantityAboveMaxValue = quantityMaxValue + 1
+	// firstPhotoNumber номер фотографии в сообщениях об ошибках (сервер нумерует фотографии с единицы)
+	firstPhotoNumber = 1
+
+	// firstPhotoPath путь к первой тестовой фотографии
+	firstPhotoPath = "testdata/photos/1.jpg"
+	// secondPhotoPath путь ко второй тестовой фотографии
+	secondPhotoPath = "testdata/photos/2.jpg"
+	// thirdPhotoPath путь к третьей тестовой фотографии
+	thirdPhotoPath = "testdata/photos/3.jpg"
+	// invalidExtensionPhotoPath путь к файлу с неподдерживаемым расширением
+	invalidExtensionPhotoPath = "testdata/photos/invalid.txt"
+	// invalidContentPhotoPath путь к файлу с расширением jpg, внутри которого текстовое содержимое
+	invalidContentPhotoPath = "testdata/photos/fake.jpg"
 
 	// advertisementDescriptionAllParameters описание объявления в позитивном сценарии
 	advertisementDescriptionAllParameters = "Горный велосипед, рама M, пробег небольшой"
@@ -74,7 +86,7 @@ func (s *TestSuite) TestCreateAdvertisementPositive() {
 		Description: advertisementDescriptionAllParameters,
 		Price:       45000,
 		Quantity:    2,
-		PhotoPaths:  []string{photos.Path(photos.FirstPhoto), photos.Path(photos.SecondPhoto)},
+		PhotoPaths:  []string{firstPhotoPath, secondPhotoPath},
 	}
 
 	base.Precondition(fmt.Sprintf("Подготовлены %d фотографии из каталога testdata и уникальное название %q",
@@ -86,32 +98,11 @@ func (s *TestSuite) TestCreateAdvertisementPositive() {
 		base.Step(fmt.Sprintf("POST /advertisement: title=%q, price=%v, quantity=%d, фотографий=%d",
 			request.Title, request.Price, request.Quantity, len(request.PhotoPaths)))
 
-		created = advertisements.CreateAdvertisement(s.T(), s.login.Token, request)
-		t.Cleanup(func() { s.deleteAdvertisement(t, created.Id) })
-
-		base.Check("Объявление создано: в ответе есть идентификатор, владелец и фотографии")
-		require.NotEmpty(s.T(), created.Id, "В ответе на создание объявления отсутствует идентификатор")
-		require.Equal(s.T(), s.login.User.Id, created.UserId, "Объявление создано от имени другого пользователя")
-		require.Len(s.T(), created.Photos, len(request.PhotoPaths),
-			"Количество фотографий в ответе не совпадает с количеством загруженных")
+		created = s.createAdvertisement(t, request)
 	})
 
 	s.Run("Объявление доступно по ручке GET /advertisement", func() {
-		base.Step(fmt.Sprintf("GET /advertisement?id=%s", created.Id))
-
-		fetched := advertisements.GetAdvertisementById(s.T(), s.login.Token, created.Id)
-
-		base.Check("Параметры объявления из ручки совпадают с переданными при создании")
-		require.Equal(s.T(), created.Id, fetched.Id, "Идентификатор объявления не совпадает")
-		assertions.AdvertisementEquals(s.T(), advModels.Advertisement{
-			Title:       request.Title,
-			Description: request.Description,
-			Price:       request.Price,
-			Quantity:    request.Quantity,
-			UserId:      s.login.User.Id,
-		}, fetched)
-		require.Len(s.T(), fetched.Photos, len(request.PhotoPaths),
-			"Количество фотографий в объявлении не совпадает с количеством загруженных")
+		s.checkAdvertisementById(s.T(), created.Id, request, len(request.PhotoPaths))
 	})
 
 	s.Run("Объявление находится в поиске по полному названию", func() {
@@ -153,11 +144,7 @@ func (s *TestSuite) TestCreateAdvertisementWithBoundaryValues() {
 		Description: advertisementDescriptionBoundary,
 		Price:       priceMaxValue,
 		Quantity:    quantityMaxValue,
-		PhotoPaths: []string{
-			photos.Path(photos.FirstPhoto),
-			photos.Path(photos.SecondPhoto),
-			photos.Path(photos.ThirdPhoto),
-		},
+		PhotoPaths:  []string{firstPhotoPath, secondPhotoPath, thirdPhotoPath},
 	}
 
 	base.Precondition(fmt.Sprintf("Готовим объявление с названием из %d символов, ценой %d, количеством %d и %d фотографиями",
@@ -169,25 +156,15 @@ func (s *TestSuite) TestCreateAdvertisementWithBoundaryValues() {
 		base.Step(fmt.Sprintf("POST /advertisement: title=%q, price=%d, quantity=%d, фотографий=%d",
 			request.Title, priceMaxValue, request.Quantity, len(request.PhotoPaths)))
 
-		created = advertisements.CreateAdvertisement(s.T(), s.login.Token, request)
-		t.Cleanup(func() { s.deleteAdvertisement(t, created.Id) })
+		created = s.createAdvertisement(t, request)
 
-		base.Check("Объявление создано с максимальными допустимыми значениями параметров")
-		require.NotEmpty(s.T(), created.Id, "В ответе на создание объявления отсутствует идентификатор")
+		base.Check("В ответе объявление с максимальными допустимыми ценой и количеством")
 		require.Equal(s.T(), float64(priceMaxValue), created.Price, "Цена объявления не совпадает с переданной")
 		require.Equal(s.T(), quantityMaxValue, created.Quantity, "Количество объявления не совпадает с переданным")
-		require.Len(s.T(), created.Photos, photosMaxCount, "Количество фотографий не совпадает с загруженным")
 	})
 
 	s.Run("Объявление доступно по ручке GET /advertisement", func() {
-		base.Step(fmt.Sprintf("GET /advertisement?id=%s", created.Id))
-
-		fetched := advertisements.GetAdvertisementById(s.T(), s.login.Token, created.Id)
-
-		base.Check("Название, цена и количество объявления сохранились без изменений")
-		require.Equal(s.T(), request.Title, fetched.Title, "Название объявления не совпадает с переданным")
-		require.Equal(s.T(), float64(priceMaxValue), fetched.Price, "Цена объявления не совпадает с переданной")
-		require.Equal(s.T(), quantityMaxValue, fetched.Quantity, "Количество объявления не совпадает с переданным")
+		s.checkAdvertisementById(s.T(), created.Id, request, len(request.PhotoPaths))
 	})
 }
 
@@ -291,17 +268,34 @@ func (s *TestSuite) TestCreateAdvertisementWithInvalidParameters() {
 		{
 			name: fmt.Sprintf("Больше %d фотографий", photosMaxCount),
 			modify: func(request *advModels.CreateAdvertisementRequest) {
-				request.PhotoPaths = []string{
-					photos.Path(photos.FirstPhoto),
-					photos.Path(photos.SecondPhoto),
-					photos.Path(photos.ThirdPhoto),
-					photos.Path(photos.ThirdPhoto),
-				}
+				request.PhotoPaths = []string{firstPhotoPath, secondPhotoPath, thirdPhotoPath, thirdPhotoPath}
 			},
 			wantError: response.ExpectedError{
 				StatusCode: http.StatusBadRequest,
 				Code:       messages.CodeInvalidRequest,
 				Message:    messages.TooManyPhotos,
+			},
+		},
+		{
+			name: "Фотография с неподдерживаемым расширением",
+			modify: func(request *advModels.CreateAdvertisementRequest) {
+				request.PhotoPaths = []string{invalidExtensionPhotoPath}
+			},
+			wantError: response.ExpectedError{
+				StatusCode: http.StatusBadRequest,
+				Code:       messages.CodeInvalidRequest,
+				Message:    fmt.Sprintf(messages.PhotoExtensionNotAllowedTemplate, firstPhotoNumber, ".txt"),
+			},
+		},
+		{
+			name: "Файл с расширением jpg, внутри которого текстовое содержимое",
+			modify: func(request *advModels.CreateAdvertisementRequest) {
+				request.PhotoPaths = []string{invalidContentPhotoPath}
+			},
+			wantError: response.ExpectedError{
+				StatusCode: http.StatusBadRequest,
+				Code:       messages.CodeInvalidRequest,
+				Message:    fmt.Sprintf(messages.PhotoContentNotAllowedTemplate, firstPhotoNumber, "text/plain"),
 			},
 		},
 	}
@@ -368,6 +362,42 @@ func (s *TestSuite) TestCreateAdvertisementWithoutAuth() {
 	}
 }
 
+// createAdvertisement создаёт объявление с переданными параметрами, проверяет ответ и планирует удаление после теста
+func (s *TestSuite) createAdvertisement(t *testing.T, request advModels.CreateAdvertisementRequest) advModels.Advertisement {
+	t.Helper()
+
+	created := advertisements.CreateAdvertisement(t, s.login.Token, request)
+	t.Cleanup(func() { s.deleteAdvertisement(t, created.Id) })
+
+	base.Check("Объявление создано: в ответе есть идентификатор, владелец и фотографии")
+	require.NotEmpty(t, created.Id, "В ответе на создание объявления отсутствует идентификатор")
+	require.Equal(t, s.login.User.Id, created.UserId, "Объявление создано от имени другого пользователя")
+	require.Len(t, created.Photos, len(request.PhotoPaths),
+		"Количество фотографий в ответе не совпадает с количеством загруженных")
+
+	return created
+}
+
+// checkAdvertisementById проверяет, что объявление доступно по ручке GET /advertisement, совпадает с переданными при создании параметрами и содержит ожидаемое количество фотографий
+func (s *TestSuite) checkAdvertisementById(t *testing.T, advertisementId string, request advModels.CreateAdvertisementRequest, photosCount int) {
+	t.Helper()
+
+	base.Step(fmt.Sprintf("GET /advertisement?id=%s", advertisementId))
+
+	fetched := advertisements.GetAdvertisementById(t, s.login.Token, advertisementId)
+
+	base.Check("Параметры объявления из ручки совпадают с переданными при создании")
+	require.Equal(t, advertisementId, fetched.Id, "Идентификатор объявления не совпадает")
+	assertions.AdvertisementEquals(t, advModels.Advertisement{
+		Title:       request.Title,
+		Description: request.Description,
+		Price:       request.Price,
+		Quantity:    request.Quantity,
+		UserId:      s.login.User.Id,
+	}, fetched)
+	require.Len(t, fetched.Photos, photosCount, "Количество фотографий в объявлении не совпадает с количеством загруженных")
+}
+
 // validCreateRequest формирует корректный запрос на создание объявления, от которого отталкиваются негативные проверки
 func (s *TestSuite) validCreateRequest() advModels.CreateAdvertisementRequest {
 	return advModels.CreateAdvertisementRequest{
@@ -375,7 +405,7 @@ func (s *TestSuite) validCreateRequest() advModels.CreateAdvertisementRequest {
 		Description: advertisementDescriptionForNegative,
 		Price:       2500,
 		Quantity:    quantityMinValue,
-		PhotoPaths:  []string{photos.Path(photos.FirstPhoto)},
+		PhotoPaths:  []string{firstPhotoPath},
 	}
 }
 

@@ -29,6 +29,12 @@ const (
 // TitleTooLongTemplate шаблон сообщения о превышении максимальной длины названия
 const TitleTooLongTemplate = "title must not exceed %d characters provided %d"
 
+// Сообщения об ошибках загрузки фотографий
+const (
+	PhotoExtensionNotAllowedTemplate = "photo %d: file type not allowed: extension %q"
+	PhotoContentNotAllowedTemplate   = "photo %d: file type not allowed: detected content %s"
+)
+
 // Сообщения об ошибках работы с избранным
 const (
 	AdvertisementNotFound           = "Advertisement not found"

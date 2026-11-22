@@ -56,4 +56,6 @@ jobs:
           TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
           TEST_SELLER_LOGIN: ${{ secrets.TEST_SELLER_LOGIN }}
           TEST_SELLER_PASSWORD: ${{ secrets.TEST_SELLER_PASSWORD }}
+          TEST_LIMIT_USER_LOGIN: ${{ secrets.TEST_LIMIT_USER_LOGIN }}
+          TEST_LIMIT_USER_PASSWORD: ${{ secrets.TEST_LIMIT_USER_PASSWORD }}
         run: go test -v -count=1 -p 1 -timeout 20m ./...

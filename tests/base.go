@@ -54,6 +54,13 @@ func LoginTestSeller(t *testing.T) authModels.LoginOkResponse {
 	return auth.Login(t, os.Getenv("TEST_SELLER_LOGIN"), os.Getenv("TEST_SELLER_PASSWORD"))
 }
 
+// LoginTestLimitUser авторизует отдельного пользователя для теста лимита избранного
+func LoginTestLimitUser(t *testing.T) authModels.LoginOkResponse {
+	t.Helper()
+
+	return auth.Login(t, os.Getenv("TEST_LIMIT_USER_LOGIN"), os.Getenv("TEST_LIMIT_USER_PASSWORD"))
+}
+
 // UniqueAdvertisementTitle формирует название объявления, уникальное для каждого запуска теста, чтобы тесты не зависели от объявлений, созданных в предыдущих прогонах
 func UniqueAdvertisementTitle(prefix string) string {
 	return fmt.Sprintf("%s %s", prefix, utils.RandomString(uniqueTitleSuffixLength))

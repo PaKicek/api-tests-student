@@ -28,6 +28,8 @@ TEST_USER_LOGIN=your_user_login
 TEST_USER_PASSWORD=your_user_password
 TEST_SELLER_LOGIN=your_seller_login
 TEST_SELLER_PASSWORD=your_seller_password
+TEST_LIMIT_USER_LOGIN=your_limit_user_login
+TEST_LIMIT_USER_PASSWORD=your_limit_user_password
 ```
 
 8. Для запуска всех тестов (с отключенным кешированием) достаточно выполнить команду в корне проекта:
@@ -60,7 +62,7 @@ TEST_SELLER_PASSWORD=your_seller_password
 Сценарии создания объявлений и избранного создают собственные тестовые данные и удаляют их после
 теста, поэтому их можно запускать несколько раз подряд - результат не зависит от предыдущих прогонов.
 
-Фотографии для загрузки объявлений лежат в каталоге `testdata/photos`.
+Фотографии для загрузки лежат в каталоге `testdata/photos` рядом с тестом, который их использует (`tests/scenarios/advertisementCreate/testdata/photos`, `tests/scenarios/favorites/testdata/photos`). Там же лежат файлы для негативных проверок: `invalid.txt` с неподдерживаемым расширением и `fake.jpg`, внутри которого текстовое содержимое.
 
 ## Логирование
 
@@ -75,3 +77,10 @@ TEST_SELLER_PASSWORD=your_seller_password
 ```bash
   golangci-lint run
 ```
+
+## Правки по итогам обратной связи
+
+1. Переместил фотографии для тестов по созданию объявления и работе с избранным из общего каталога `testdata/photos` в соответствующие каталоги в модулях конкретных тестов (`advertisementCreate` и `favorites` соответственно)
+2. Ввёл отдельного пользователя с логином и паролем `TEST_LIMIT_USER_LOGIN` и `TEST_LIMIT_USER_PASSWORD` соответственно для тестирования лимита избранного в 50 объявлений, не затрагивая при этом обычного пользователя (используемого для всех остальных тестов)
+3. Вынес дублирующиеся блоки подготовки и проверок данных в отдельные функции (`createAdvertisement` и `checkAdvertisementById` в `advertisementCreate_test.go`, а также `createFavoriteAdvertisement`, `assertAdvertisementInFavorites` и `assertAdvertisementNotInFavorites` в `favorites_test.go`)
+4. Не совсем замечание, но я добавил ещё два тестовых случая в `advertisementCreate_test.go`: на добавление объявления с файлом некорректного расширения и с файлом корректного расширения, но с некорректными данными, в качестве фотографии

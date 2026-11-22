@@ -12,7 +12,6 @@ import (
 	"api-tests-template/internal/assertions"
 	"api-tests-template/internal/constants/messages"
 	"api-tests-template/internal/constants/token"
-	"api-tests-template/internal/helpers/photos"
 	"api-tests-template/internal/helpers/response"
 	"api-tests-template/internal/managers/advertisements"
 	advModels "api-tests-template/internal/managers/advertisements/models"
@@ -31,6 +30,8 @@ const (
 	advertisementPrice = 50000
 	// advertisementQuantity количество товара в объявлениях, которые создаются для подготовки тестов
 	advertisementQuantity = 8
+	// advertisementPhotoPath путь к фотографии, которую прикладываем к объявлениям
+	advertisementPhotoPath = "testdata/photos/1.jpg"
 	// favoritesLimit максимальное количество записей избранного на пользователя
 	favoritesLimit = 50
 	// rateLimitDelay пауза перед запросами, которые создают, добавляют и удаляют данные (сервер ограничивает частоту таких запросов и выдаёт ошибку 503)
@@ -41,6 +42,7 @@ type TestSuite struct {
 	suite.Suite
 	login       authModels.LoginOkResponse
 	sellerLogin authModels.LoginOkResponse
+	limitLogin  authModels.LoginOkResponse
 }
 
 func TestSuiteRun(t *testing.T) {
@@ -55,6 +57,9 @@ func (s *TestSuite) SetupSuite() {
 
 	base.Precondition("Авторизация пользователя-продавца (владеет объявлениями, которые добавляются в избранное)")
 	s.sellerLogin = base.LoginTestSeller(s.T())
+
+	base.Precondition("Авторизация пользователя для теста лимита (его избранное изолировано от избранного основного пользователя)")
+	s.limitLogin = base.LoginTestLimitUser(s.T())
 }
 
 // waitForRateLimit выдерживает паузу перед запросом, чтобы не превысить ограничение частоты запросов на сервере
@@ -67,12 +72,7 @@ func (s *TestSuite) TestFavoritesFullCycle() {
 	t := s.T()
 
 	base.Precondition("Продавец создаёт объявление, которое тестовый пользователь добавит в избранное")
-	advertisement := s.createAdvertisement(t, s.sellerLogin, base.UniqueAdvertisementTitle("Кресло офисное"))
-
-	t.Cleanup(func() {
-		base.Step(fmt.Sprintf("Убираем объявление %s из избранного после теста", advertisement.Id))
-		s.removeFavoriteIfExists(t, s.login.Token, advertisement.Id)
-	})
+	advertisement := s.createFavoriteAdvertisement(t, base.UniqueAdvertisementTitle("Кресло офисное"))
 
 	var favorite favoritesModels.FavoriteItem
 
@@ -89,12 +89,9 @@ func (s *TestSuite) TestFavoritesFullCycle() {
 	})
 
 	s.Run("Объявление появляется в списке избранного", func() {
-		base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
+		favoriteItem := s.assertAdvertisementInFavorites(s.T(), s.login.Token, advertisement)
 
-		favoritesList := favoritesManager.GetFavorites(s.T(), s.login.Token, advertisement.Title)
-		favoriteItem := assertions.ContainsFavoriteAdvertisement(s.T(), favoritesList.Items, advertisement.Id)
-
-		base.Check(fmt.Sprintf("Объявление найдено в избранном, всего записей: %d", favoritesList.Total))
+		base.Check("Идентификатор записи избранного совпадает с полученным при добавлении")
 		require.Equal(s.T(), favorite.FavoriteId, favoriteItem.FavoriteId, "Идентификатор записи избранного не совпадает")
 	})
 
@@ -107,12 +104,7 @@ func (s *TestSuite) TestFavoritesFullCycle() {
 	})
 
 	s.Run("Объявление пропадает из списка избранного", func() {
-		base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
-
-		favoritesList := favoritesManager.GetFavorites(s.T(), s.login.Token, advertisement.Title)
-
-		base.Check("Удалённого объявления нет в списке избранного")
-		assertions.NotContainsFavoriteAdvertisement(s.T(), favoritesList.Items, advertisement.Id)
+		s.assertAdvertisementNotInFavorites(s.T(), s.login.Token, advertisement)
 	})
 }
 
@@ -121,12 +113,7 @@ func (s *TestSuite) TestFavoriteDeletedWithAdvertisement() {
 	t := s.T()
 
 	base.Precondition("Продавец создаёт объявление, тестовый пользователь добавляет его в избранное")
-	advertisement := s.createAdvertisement(t, s.sellerLogin, base.UniqueAdvertisementTitle("Велосипед детский"))
-
-	t.Cleanup(func() {
-		base.Step(fmt.Sprintf("Убираем объявление %s из избранного после теста", advertisement.Id))
-		s.removeFavoriteIfExists(t, s.login.Token, advertisement.Id)
-	})
+	advertisement := s.createFavoriteAdvertisement(t, base.UniqueAdvertisementTitle("Велосипед детский"))
 
 	s.Run("Добавляем объявление в избранное", func() {
 		base.Step(fmt.Sprintf("POST /favorites: advertisement_id=%s", advertisement.Id))
@@ -137,12 +124,7 @@ func (s *TestSuite) TestFavoriteDeletedWithAdvertisement() {
 	})
 
 	s.Run("Проверяем, что объявление есть в избранном", func() {
-		base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
-
-		favoritesList := favoritesManager.GetFavorites(s.T(), s.login.Token, advertisement.Title)
-		assertions.ContainsFavoriteAdvertisement(s.T(), favoritesList.Items, advertisement.Id)
-
-		base.Check("Объявление есть в списке избранного")
+		s.assertAdvertisementInFavorites(s.T(), s.login.Token, advertisement)
 	})
 
 	s.Run("Продавец удаляет объявление", func() {
@@ -163,12 +145,7 @@ func (s *TestSuite) TestFavoriteDeletedWithAdvertisement() {
 	})
 
 	s.Run("Объявление исчезает из избранного пользователя", func() {
-		base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
-
-		favoritesList := favoritesManager.GetFavorites(s.T(), s.login.Token, advertisement.Title)
-
-		base.Check("Удалённого объявления нет в списке избранного")
-		assertions.NotContainsFavoriteAdvertisement(s.T(), favoritesList.Items, advertisement.Id)
+		s.assertAdvertisementNotInFavorites(s.T(), s.login.Token, advertisement)
 	})
 }
 
@@ -180,13 +157,8 @@ func (s *TestSuite) TestFavoritesNegative() {
 	ownAdvertisement := s.createAdvertisement(t, s.login, base.UniqueAdvertisementTitle("Стол письменный чёрный"))
 
 	base.Precondition("Создаём объявление продавца и добавляем его в избранное - на нём проверяем повторное добавление")
-	sellerAdvertisement := s.createAdvertisement(t, s.sellerLogin, base.UniqueAdvertisementTitle("Тумба на ножках серая"))
-
+	sellerAdvertisement := s.createFavoriteAdvertisement(t, base.UniqueAdvertisementTitle("Тумба на ножках серая"))
 	s.addFavorite(t, s.login.Token, sellerAdvertisement.Id)
-	t.Cleanup(func() {
-		base.Step(fmt.Sprintf("Убираем объявление %s из избранного после теста", sellerAdvertisement.Id))
-		s.removeFavoriteIfExists(t, s.login.Token, sellerAdvertisement.Id)
-	})
 
 	// идентификатор, которого гарантированно нет на сервере
 	nonExistentAdvertisementId := utils.RandomUuid()
@@ -312,8 +284,8 @@ func (s *TestSuite) TestFavoritesLimitReached() {
 	base.Precondition(fmt.Sprintf("Между запросами на создание объявления, добавление в избранное и удаление "+
 		"выдерживаем паузу %s, чтобы не превысить ограничение частоты запросов на сервере", rateLimitDelay))
 
-	base.Precondition("Очищаем избранное тестового пользователя, чтобы тест начинался с пустого списка")
-	s.clearFavorites(t)
+	base.Precondition("Очищаем избранное пользователя, выделенного под этот тест, - рабочие данные основного пользователя не затрагиваем")
+	s.clearLimitUserFavorites(t)
 
 	base.Precondition(fmt.Sprintf("Создаём %d объявление продавца: %d добавляем в избранное, на последнем проверяем лимит",
 		favoritesLimit+1, favoritesLimit))
@@ -326,11 +298,11 @@ func (s *TestSuite) TestFavoritesLimitReached() {
 
 	base.Step(fmt.Sprintf("POST /favorites для %d объявлений продавца", favoritesLimit))
 	for _, advertisement := range favoriteAdvertisements[:favoritesLimit] {
-		s.addFavorite(t, s.login.Token, advertisement.Id)
+		s.addFavorite(t, s.limitLogin.Token, advertisement.Id)
 	}
 
 	base.Check(fmt.Sprintf("В избранном ровно %d записей - лимит достигнут", favoritesLimit))
-	favoritesList := favoritesManager.GetFavorites(t, s.login.Token, "")
+	favoritesList := favoritesManager.GetFavorites(t, s.limitLogin.Token, "")
 	require.Equal(t, favoritesLimit, favoritesList.Total, "Количество записей в избранном не совпадает с лимитом")
 
 	advertisementAboveLimit := favoriteAdvertisements[favoritesLimit]
@@ -344,7 +316,7 @@ func (s *TestSuite) TestFavoritesLimitReached() {
 			Message:    messages.FavoritesLimitReached,
 		}
 
-		raw := favoritesManager.AddFavoriteRaw(s.T(), s.login.Token, advertisementAboveLimit.Id)
+		raw := favoritesManager.AddFavoriteRaw(s.T(), s.limitLogin.Token, advertisementAboveLimit.Id)
 		wantError.Assert(s.T(), raw)
 
 		base.Check(fmt.Sprintf("API вернул %d: %s", wantError.StatusCode, wantError.Message))
@@ -353,7 +325,7 @@ func (s *TestSuite) TestFavoritesLimitReached() {
 	s.Run("Объявление сверх лимита не попало в избранное", func() {
 		base.Step("GET /favorites")
 
-		favoritesList := favoritesManager.GetFavorites(s.T(), s.login.Token, "")
+		favoritesList := favoritesManager.GetFavorites(s.T(), s.limitLogin.Token, "")
 
 		base.Check(fmt.Sprintf("В избранном по-прежнему %d записей", favoritesLimit))
 		require.Equal(s.T(), favoritesLimit, favoritesList.Total, "Количество записей в избранном изменилось после отказа")
@@ -373,7 +345,7 @@ func (s *TestSuite) createAdvertisement(t *testing.T, login authModels.LoginOkRe
 		Description: advertisementDescription,
 		Price:       advertisementPrice,
 		Quantity:    advertisementQuantity,
-		PhotoPaths:  []string{photos.Path(photos.FirstPhoto)},
+		PhotoPaths:  []string{advertisementPhotoPath},
 	})
 
 	t.Cleanup(func() {
@@ -383,6 +355,46 @@ func (s *TestSuite) createAdvertisement(t *testing.T, login authModels.LoginOkRe
 	})
 
 	return created
+}
+
+// createFavoriteAdvertisement создаёт объявление продавца для сценария с избранным и планирует убрать его из избранного после теста
+func (s *TestSuite) createFavoriteAdvertisement(t *testing.T, title string) advModels.Advertisement {
+	t.Helper()
+
+	advertisement := s.createAdvertisement(t, s.sellerLogin, title)
+
+	t.Cleanup(func() {
+		base.Step(fmt.Sprintf("Убираем объявление %s из избранного после теста", advertisement.Id))
+		s.removeFavoriteIfExists(t, s.login.Token, advertisement.Id)
+	})
+
+	return advertisement
+}
+
+// assertAdvertisementInFavorites проверяет, что объявление есть в избранном пользователя, и возвращает запись избранного
+func (s *TestSuite) assertAdvertisementInFavorites(t *testing.T, authToken string, advertisement advModels.Advertisement) favoritesModels.FavoriteItem {
+	t.Helper()
+
+	base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
+
+	favoritesList := favoritesManager.GetFavorites(t, authToken, advertisement.Title)
+	favoriteItem := assertions.ContainsFavoriteAdvertisement(t, favoritesList.Items, advertisement.Id)
+
+	base.Check(fmt.Sprintf("Объявление есть в избранном, всего записей: %d", favoritesList.Total))
+
+	return favoriteItem
+}
+
+// assertAdvertisementNotInFavorites проверяет, что объявления нет в избранном пользователя
+func (s *TestSuite) assertAdvertisementNotInFavorites(t *testing.T, authToken string, advertisement advModels.Advertisement) {
+	t.Helper()
+
+	base.Step(fmt.Sprintf("GET /favorites?search=%s", advertisement.Title))
+
+	favoritesList := favoritesManager.GetFavorites(t, authToken, advertisement.Title)
+
+	base.Check("Объявления нет в списке избранного")
+	assertions.NotContainsFavoriteAdvertisement(t, favoritesList.Items, advertisement.Id)
 }
 
 // addFavorite добавляет объявление в избранное с паузой перед запросом
@@ -410,14 +422,14 @@ func (s *TestSuite) removeFavoriteIfExists(t *testing.T, token, advertisementId 
 	favoritesManager.RemoveFavoriteIfExists(t, token, advertisementId)
 }
 
-// clearFavorites удаляет все записи избранного у тестового пользователя, чтобы прогоны оставались идемпотентными (т.е. тест на лимит начинался с пустого списка)
-func (s *TestSuite) clearFavorites(t *testing.T) {
+// clearLimitUserFavorites удаляет все записи избранного у пользователя, выделенного под тест лимита, чтобы прогоны оставались идемпотентными (т.е. тест на лимит начинался с пустого списка)
+func (s *TestSuite) clearLimitUserFavorites(t *testing.T) {
 	t.Helper()
 
-	favoritesList := favoritesManager.GetFavorites(t, s.login.Token, "")
+	favoritesList := favoritesManager.GetFavorites(t, s.limitLogin.Token, "")
 	for _, item := range favoritesList.Items {
-		favoritesManager.DeleteFavorite(t, s.login.Token, item.Advertisement.Id)
+		s.deleteFavorite(t, s.limitLogin.Token, item.Advertisement.Id)
 	}
 
-	base.Check(fmt.Sprintf("Избранное тестового пользователя пустое, удалено записей: %d", len(favoritesList.Items)))
+	base.Check(fmt.Sprintf("Избранное пользователя для теста лимита пустое, удалено записей: %d", len(favoritesList.Items)))
 }
